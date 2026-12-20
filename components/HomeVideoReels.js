@@ -14,6 +14,7 @@ import {
   Alert,
   Animated,
   Easing,
+  PanResponder,
 } from 'react-native';
 import Video from 'react-native-video';
 import Icon from 'react-native-vector-icons/MaterialIcons';
@@ -92,6 +93,13 @@ function formatListingLine(item) {
   if (t === 'post_requirement') return 'Wanted';
   if (item.amount == null || item.amount === '') return '—';
   return `₹${item.amount}`;
+}
+
+function formatTime(seconds) {
+  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return '0:00';
+  const m = Math.floor(seconds / 60);
+  const s = Math.floor(seconds % 60);
+  return `${m}:${String(s).padStart(2, '0')}`;
 }
 
 const LOVE_BUBBLE_COLORS = ['#FF3B30', '#FF6B6B', '#FF8A80', '#FF5252', '#F48FB1', '#EF5350'];
@@ -244,6 +252,7 @@ function ReelSlide({
   buyerId,
   onLikeUpdated,
   styles,
+  bottomInset = 0,
 }) {
   const isLiked = !!item.is_liked;
   const likeCount = Math.max(0, Number(item.like_count) || 0);
@@ -251,6 +260,61 @@ function ReelSlide({
 
   const lastTapRef = useRef(0);
   const [loveBurstId, setLoveBurstId] = useState(0);
+  const videoRef = useRef(null);
+  const durationRef = useRef(0);
+  const trackWidthRef = useRef(1);
+  const skipNextPressAfterLongPressRef = useRef(false);
+
+  const [duration, setDuration] = useState(0);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [pausedByHold, setPausedByHold] = useState(false);
+  const [scrubbing, setScrubbing] = useState(false);
+
+  useEffect(() => {
+    durationRef.current = duration;
+  }, [duration]);
+
+  useEffect(() => {
+    if (!playing) {
+      setPausedByHold(false);
+      setScrubbing(false);
+    }
+  }, [playing]);
+
+  useEffect(() => {
+    setDuration(0);
+    setCurrentTime(0);
+    setPausedByHold(false);
+    setScrubbing(false);
+  }, [item.post_id]);
+
+  const seekToRatio = useCallback((ratio) => {
+    const d = durationRef.current;
+    if (!videoRef.current || !d) return;
+    const t = Math.max(0, Math.min(d, ratio * d));
+    videoRef.current.seek(t);
+    setCurrentTime(t);
+  }, []);
+
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 4 || Math.abs(g.dy) > 4,
+        onPanResponderGrant: (e) => {
+          setScrubbing(true);
+          const w = trackWidthRef.current || 1;
+          seekToRatio(e.nativeEvent.locationX / w);
+        },
+        onPanResponderMove: (e) => {
+          const w = trackWidthRef.current || 1;
+          seekToRatio(e.nativeEvent.locationX / w);
+        },
+        onPanResponderRelease: () => setScrubbing(false),
+        onPanResponderTerminate: () => setScrubbing(false),
+      }),
+    [seekToRatio]
+  );
 
   const fireLoveBubbles = useCallback(() => {
     setLoveBurstId((n) => n + 1);
@@ -293,6 +357,22 @@ function ReelSlide({
       lastTapRef.current = now;
     }
   }, [isOwnPost, isLiked, item.post_id, applyLikeFromApi, fireLoveBubbles]);
+
+  const onVideoLoad = useCallback((e) => {
+    const d = e?.duration;
+    if (typeof d === 'number' && d > 0) {
+      setDuration(d);
+    }
+  }, []);
+
+  const onVideoProgress = useCallback(
+    (e) => {
+      if (scrubbing) return;
+      const t = e?.currentTime;
+      if (typeof t === 'number') setCurrentTime(t);
+    },
+    [scrubbing]
+  );
 
   const handleShare = useCallback(async () => {
     try {
@@ -347,16 +427,20 @@ function ReelSlide({
     <View style={[styles.page, { height: viewportHeight }]}>
       {item.video_url ? (
         <Video
+          ref={videoRef}
           source={{ uri: item.video_url }}
           style={styles.video}
           resizeMode="cover"
           repeat
-          paused={!playing}
+          paused={!playing || pausedByHold}
           muted={false}
           ignoreSilentSwitch="ignore"
           playInBackground={false}
           playWhenInactive={false}
           controls={false}
+          onLoad={onVideoLoad}
+          onProgress={onVideoProgress}
+          progressUpdateInterval={250}
         />
       ) : (
         <View style={[styles.centerMsg, { height: viewportHeight }]}>
@@ -367,8 +451,23 @@ function ReelSlide({
 
       <Pressable
         style={styles.tapLayer}
-        onPress={handleDoubleTapLayer}
-        accessibilityLabel="Double tap to like"
+        delayLongPress={380}
+        onLongPress={() => {
+          if (!item.video_url || !playing) return;
+          skipNextPressAfterLongPressRef.current = true;
+          setPausedByHold(true);
+        }}
+        onPressOut={() => {
+          setPausedByHold(false);
+        }}
+        onPress={() => {
+          if (skipNextPressAfterLongPressRef.current) {
+            skipNextPressAfterLongPressRef.current = false;
+            return;
+          }
+          handleDoubleTapLayer();
+        }}
+        accessibilityLabel="Double tap to like, press and hold to pause"
       />
 
       <LoveBubbleBurst burstKey={loveBurstId} width={width} viewportHeight={viewportHeight} />
@@ -397,8 +496,8 @@ function ReelSlide({
         </TouchableOpacity>
       </View>
 
-      {/* Bottom: full-width text over video — no card box; larger transparent tap target */}
-      <View style={styles.bottomInfo} pointerEvents="box-none">
+      {/* Bottom: product block, then timeline pinned to screen bottom (always visible for video) */}
+      <View style={styles.bottomInfo}>
         <TouchableOpacity
           style={styles.productTapArea}
           onPress={openProduct}
@@ -420,6 +519,35 @@ function ReelSlide({
             </View>
           </View>
         </TouchableOpacity>
+        {item.video_url ? (
+          <View style={[styles.timelineRow, { paddingBottom: normalize(10, width) + bottomInset }]}>
+            <View style={styles.timelineTimeRow}>
+              <Text style={styles.timelineTimeCurrent} numberOfLines={1}>
+                {formatTime(currentTime)}
+              </Text>
+              <Text style={styles.timelineTimeDuration} numberOfLines={1}>
+                {formatTime(duration)}
+              </Text>
+            </View>
+            <View
+              style={styles.progressTrack}
+              onLayout={(e) => {
+                trackWidthRef.current = e.nativeEvent.layout.width;
+              }}
+              {...panResponder.panHandlers}
+            >
+              <View
+                pointerEvents="none"
+                style={[
+                  styles.progressFill,
+                  { width: duration > 0 ? `${Math.min(100, (currentTime / duration) * 100)}%` : '0%' },
+                ]}
+              />
+            </View>
+          </View>
+        ) : (
+          <View style={{ height: bottomInset }} />
+        )}
       </View>
     </View>
   );
@@ -525,16 +653,61 @@ const HomeVideoReels = ({ isActive, navigation, topInset = 0 }) => {
           position: 'absolute',
           left: 0,
           right: 0,
+          top: 0,
           bottom: 0,
           zIndex: 3,
           paddingHorizontal: 0,
+          flexDirection: 'column',
+          justifyContent: 'flex-end',
+          pointerEvents: 'box-none',
         },
         productTapArea: {
           alignSelf: 'stretch',
           width: '100%',
           paddingTop: normalize(10, width),
-          paddingBottom: normalize(20, width) + (insets.bottom ?? 0),
           paddingHorizontal: normalize(12, width),
+        },
+        timelineRow: {
+          paddingHorizontal: normalize(12, width),
+          paddingTop: normalize(8, width),
+        },
+        timelineTimeRow: {
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          marginBottom: normalize(8, width),
+        },
+        timelineTimeCurrent: {
+          fontSize: normalize(12, width),
+          fontWeight: '700',
+          color: 'rgba(255,255,255,0.95)',
+          fontVariant: ['tabular-nums'],
+          textShadowColor: 'rgba(0,0,0,0.75)',
+          textShadowOffset: { width: 0, height: 1 },
+          textShadowRadius: 3,
+        },
+        timelineTimeDuration: {
+          fontSize: normalize(12, width),
+          fontWeight: '600',
+          color: 'rgba(255,255,255,0.65)',
+          fontVariant: ['tabular-nums'],
+          textShadowColor: 'rgba(0,0,0,0.75)',
+          textShadowOffset: { width: 0, height: 1 },
+          textShadowRadius: 3,
+        },
+        progressTrack: {
+          height: normalize(6, width),
+          borderRadius: normalize(3, width),
+          backgroundColor: 'rgba(255,255,255,0.28)',
+          overflow: 'hidden',
+        },
+        progressFill: {
+          position: 'absolute',
+          left: 0,
+          top: 0,
+          bottom: 0,
+          backgroundColor: '#FF9800',
+          borderRadius: normalize(3, width),
         },
         productTapFooterRow: {
           flexDirection: 'row',
@@ -857,6 +1030,7 @@ const HomeVideoReels = ({ isActive, navigation, topInset = 0 }) => {
           buyerId={buyerId}
           onLikeUpdated={handleLikeUpdated}
           styles={styles}
+          bottomInset={insets.bottom ?? 0}
         />
       );
     },

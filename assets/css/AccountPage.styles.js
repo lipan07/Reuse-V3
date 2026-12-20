@@ -44,13 +44,19 @@ export function buildAccountPageStyles(width, height) {
       width: '100%',
     },
     header: {
+      flexDirection: 'row',
       alignItems: 'center',
       marginTop: n(16),
       marginBottom: n(28),
     },
     imageContainer: {
       position: 'relative',
-      marginBottom: n(12),
+      marginRight: n(16),
+    },
+    headerTextBlock: {
+      flex: 1,
+      justifyContent: 'center',
+      minWidth: 0,
     },
     avatar: {
       width: n(86),
@@ -81,11 +87,14 @@ export function buildAccountPageStyles(width, height) {
       fontWeight: '800',
       color: '#1e293b',
       letterSpacing: -0.5,
+      textAlign: 'left',
     },
     subGreeting: {
       fontSize: nf(13),
       color: '#64748b',
       marginTop: n(4),
+      textAlign: 'left',
+      lineHeight: nf(18),
     },
     section: {
       marginBottom: n(22),

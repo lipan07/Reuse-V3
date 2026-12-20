@@ -70,6 +70,7 @@ export async function fetchPostVideosPage(params = {}) {
   const token = await AsyncStorage.getItem('authToken');
   const qs = buildVideosQueryString(params);
   const url = `${process.env.BASE_URL}/posts/videos?${qs}`;
+  console.log('Get videos from url: ', url);
   const response = await fetch(url, {
     method: 'GET',
     headers: {

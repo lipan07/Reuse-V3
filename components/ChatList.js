@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { 
+import {
   View, Text, FlatList, StyleSheet, TouchableOpacity, Dimensions,
   ActivityIndicator, Image, Animated, Alert, Modal,
   TouchableWithoutFeedback, SafeAreaView, StatusBar, useWindowDimensions, Platform
@@ -15,7 +15,7 @@ import { useNotification } from '../context/NotificationContext';
 import { useTheme } from '../context/ThemeContext';
 import { useAdSettings } from '../context/AdSettingsContext';
 import { AD_SETTING_SLUGS } from '../constants/adSettingSlugs';
-import Swipeable from 'react-native-gesture-handler/Swipeable';
+import { Swipeable } from 'react-native-gesture-handler';
 import ModalScreen from './SupportElement/ModalScreen.js';
 import {
   NativeAd,
@@ -55,7 +55,7 @@ const ChatList = ({ navigation }) => {
 
   useFocusEffect(
     React.useCallback(() => {
-      resetNotificationCount(); 
+      resetNotificationCount();
     }, [])
   );
 
@@ -142,6 +142,7 @@ const ChatList = ({ navigation }) => {
       setIsLoading(true);
       setIsError(false);
       const token = await AsyncStorage.getItem('authToken');
+      console.log('Get chats from url: ', `${process.env.BASE_URL}/chats`);
       const response = await fetch(`${process.env.BASE_URL}/chats`, {
         method: 'GET',
         headers: {
@@ -152,7 +153,8 @@ const ChatList = ({ navigation }) => {
       });
       if (!response.ok) throw new Error('Failed to fetch');
       const data = await response.json();
-      setChats(data.data);
+      console.log('Get chats response: ', data);
+      setChats(Array.isArray(data?.data) ? data.data : []);
     } catch (error) {
       setIsError(true);
     } finally {
@@ -179,7 +181,7 @@ const ChatList = ({ navigation }) => {
         },
       });
       if (response.ok) {
-        setChats(prev => prev.filter(c => c.id !== chatToDelete.id));
+        await getAllChat();
         setSuccessModalVisible(true);
         setTimeout(() => setSuccessModalVisible(false), 2000);
       }
@@ -189,22 +191,49 @@ const ChatList = ({ navigation }) => {
     }
   };
 
+  const swipeDeleteTrayWidth = 78;
+
   const renderRightActions = (progress, dragX, chat) => {
-    const scale = dragX.interpolate({ inputRange: [-80, 0], outputRange: [1, 0], extrapolate: 'clamp' });
+    const scale = dragX.interpolate({
+      inputRange: [-swipeDeleteTrayWidth, 0],
+      outputRange: [1, 0.72],
+      extrapolate: 'clamp',
+    });
+    const opacity = dragX.interpolate({
+      inputRange: [-swipeDeleteTrayWidth, -24, 0],
+      outputRange: [1, 0.85, 0],
+      extrapolate: 'clamp',
+    });
     return (
-      <TouchableOpacity
-        style={styles.deleteAction}
-        onPress={() => {
-          swipeableRefs.current[chat.id]?.close();
-          setChatToDelete({ id: chat.id, title: chat.post?.title });
-          setDeleteModalVisible(true);
-        }}
+      <View
+        style={[
+          styles.deleteSwipeTray,
+          { width: swipeDeleteTrayWidth },
+          isDarkMode && styles.deleteSwipeTrayDark,
+        ]}
       >
-        <Animated.View style={{ transform: [{ scale }], alignItems: 'center' }}>
-          <MaterialIcons name="delete-outline" size={24} color="#FFF" />
-          <Text style={styles.deleteLabel}>DELETE</Text>
-        </Animated.View>
-      </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.deleteSwipeHit}
+          onPress={() => {
+            swipeableRefs.current[chat.id]?.close();
+            setChatToDelete({ id: chat.id, title: chat.post?.title });
+            setDeleteModalVisible(true);
+          }}
+          activeOpacity={0.75}
+          accessibilityRole="button"
+          accessibilityLabel="Delete chat"
+        >
+          <Animated.View
+            style={[
+              styles.deleteSwipeCircle,
+              isDarkMode && styles.deleteSwipeCircleDark,
+              { transform: [{ scale }], opacity },
+            ]}
+          >
+            <MaterialIcons name="delete-outline" size={21} color="#fff" />
+          </Animated.View>
+        </TouchableOpacity>
+      </View>
     );
   };
 
@@ -232,20 +261,24 @@ const ChatList = ({ navigation }) => {
     const otherPersonStatusObj = onlineStatuses[chat.other_person?.id] || {};
     const otherPersonStatus = otherPersonStatusObj.status || chat.other_person?.status || 'offline';
     const isDeleted = chat.post?.status === 'deleted';
+    const chatDeletedForMe = !!chat.deleted_for_me;
 
     return (
       <Swipeable
         ref={ref => (swipeableRefs.current[chat.id] = ref)}
         renderRightActions={(p, d) => renderRightActions(p, d, chat)}
-        enabled={!isDeleted}
+        enabled={!isDeleted && !chatDeletedForMe}
+        childrenContainerStyle={styles.swipeableChild}
       >
         <TouchableOpacity
           style={[styles.chatCard, isDeleted && styles.deletedCard, isDarkMode && styles.darkChatCard]}
           onPress={() => !isDeleted && navigation.navigate('ChatBox', {
             chatId: chat.id,
             postId: chat.post_id,
-            postTitle: chat.post.title,
+            postTitle: chat.post?.title,
             postImage,
+            buyerId: chat.buyer_id,
+            sellerId: chat.seller_id,
             otherUserId: chat.other_person?.id,
             otherUserName: chat.other_person?.name,
           })}
@@ -256,16 +289,24 @@ const ChatList = ({ navigation }) => {
           </View>
           <View style={styles.chatContent}>
             <View style={styles.chatHeader}>
-              <Text
-                style={[
-                  styles.chatTitle,
-                  !isSeen ? styles.boldTxt : styles.dimTxt,
-                  isDarkMode && (!isSeen ? styles.darkBoldTxt : styles.darkDimTxt),
-                ]}
-                numberOfLines={1}
-              >
-                {chat.post?.title || 'No Title'}
-              </Text>
+              <View style={styles.titleRow}>
+                <Text
+                  style={[
+                    styles.chatTitle,
+                    !isSeen ? styles.boldTxt : styles.dimTxt,
+                    isDarkMode && (!isSeen ? styles.darkBoldTxt : styles.darkDimTxt),
+                    chatDeletedForMe && styles.chatTitleMuted,
+                  ]}
+                  numberOfLines={1}
+                >
+                  {chat.post?.title || 'No Title'}
+                </Text>
+                {chatDeletedForMe && (
+                  <View style={[styles.deletedBadge, isDarkMode && styles.darkDeletedBadge]}>
+                    <Text style={[styles.deletedBadgeText, isDarkMode && styles.darkDeletedBadgeText]}>Deleted</Text>
+                  </View>
+                )}
+              </View>
               <Text style={[styles.timeText, isDarkMode && styles.darkTimeText]}>
                 {chat.last_message ? moment(chat.last_message.created_at).fromNow(true) : ''}
               </Text>
@@ -313,7 +354,7 @@ const ChatList = ({ navigation }) => {
         .then((ad) => {
           adRef.current = ad;
           if (!mounted) {
-            try { ad.destroy(); } catch (_) {}
+            try { ad.destroy(); } catch (_) { }
             return;
           }
           setNativeAd(ad);
@@ -323,7 +364,7 @@ const ChatList = ({ navigation }) => {
         });
       return () => {
         mounted = false;
-        try { adRef.current?.destroy?.(); } catch (_) {}
+        try { adRef.current?.destroy?.(); } catch (_) { }
         adRef.current = null;
       };
     }, []);
@@ -392,6 +433,7 @@ const ChatList = ({ navigation }) => {
         keyExtractor={(item) => (item.kind === 'ad' ? item.adKey : item.chat.id.toString())}
         contentContainerStyle={[styles.listContainer, { width: contentWidth, alignSelf: 'center', paddingBottom: bottomSpacing + 100 }]}
         showsVerticalScrollIndicator={false}
+        removeClippedSubviews={false}
         ListFooterComponent={isLoading && <ActivityIndicator color="#6366f1" style={{ marginVertical: 20 }} />}
       />
       <BottomNavBar />
@@ -399,7 +441,9 @@ const ChatList = ({ navigation }) => {
         <TouchableWithoutFeedback onPress={() => setDeleteModalVisible(false)}>
           <View style={styles.modalOverlay}>
             <View style={[styles.confirmBox, isDarkMode && styles.darkConfirmBox]}>
-              <Text style={[styles.confirmTitle, isDarkMode && styles.darkConfirmTitle]}>Delete this chat?</Text>
+              <Text style={[styles.confirmTitle, isDarkMode && styles.darkConfirmTitle]}>
+                Remove this chat from your inbox?
+              </Text>
               <View style={styles.modalActions}>
                 <TouchableOpacity style={[styles.cBtn, isDarkMode && styles.darkCBtn]} onPress={() => setDeleteModalVisible(false)}><Text style={[styles.cBtnTxt, isDarkMode && styles.darkCBtnTxt]}>Cancel</Text></TouchableOpacity>
                 <TouchableOpacity style={styles.dBtn} onPress={deleteChat}><Text style={styles.dBtnTxt}>Delete</Text></TouchableOpacity>
@@ -408,7 +452,13 @@ const ChatList = ({ navigation }) => {
           </View>
         </TouchableWithoutFeedback>
       </Modal>
-      <ModalScreen visible={successModalVisible} type="success" title="Deleted" message="Chat removed." onClose={() => setSuccessModalVisible(false)} />
+      <ModalScreen
+        visible={successModalVisible}
+        type="success"
+        title="Removed"
+        message="This chat was removed from your inbox. You can still open it to read history."
+        onClose={() => setSuccessModalVisible(false)}
+      />
     </SafeAreaView>
   );
 };
@@ -460,26 +510,127 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
   },
-  chatCard: { flexDirection: 'row', paddingVertical: 16, borderBottomWidth: 1, borderBottomColor: '#f1f5f9', alignItems: 'center' },
+  swipeableChild: {
+    overflow: 'visible',
+  },
+  chatCard: {
+    flexDirection: 'row',
+    paddingTop: 16,
+    paddingBottom: 18,
+    paddingRight: 4,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f1f5f9',
+    alignItems: 'center',
+    overflow: 'visible',
+  },
   avatarWrapper: { position: 'relative', marginRight: 16 },
   avatar: { width: 54, height: 54, borderRadius: 16, backgroundColor: '#f1f5f9' },
   statusDot: { position: 'absolute', bottom: -1, right: -1, width: 14, height: 14, borderRadius: 7, borderWidth: 2.5, borderColor: '#FFF', zIndex: 5 },
-  chatContent: { flex: 1 },
-  chatHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 2 },
-  chatTitle: { fontSize: 15, flex: 1, marginRight: 10 },
+  chatContent: { flex: 1, paddingRight: 10, overflow: 'visible' },
+  chatHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 2, alignItems: 'flex-start' },
+  titleRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    minWidth: 0,
+    marginRight: 8,
+    gap: 8,
+  },
+  chatTitle: { fontSize: 15, flex: 1, minWidth: 0 },
+  chatTitleMuted: { opacity: 0.72 },
+  deletedBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    backgroundColor: '#fee2e2',
+    flexShrink: 0,
+  },
+  deletedBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#b91c1c',
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
+  darkDeletedBadge: { backgroundColor: 'rgba(127, 29, 29, 0.35)' },
+  darkDeletedBadgeText: { color: '#fecaca' },
   boldTxt: { color: '#0f172a', fontWeight: '800' },
   dimTxt: { color: '#94a3b8', fontWeight: '500' },
   timeText: { fontSize: 11, color: '#94a3b8' },
-  msgRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 6 },
-  msgText: { fontSize: 14, flex: 1 },
-  footerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  userName: { fontSize: 12, color: '#6366f1', fontWeight: '700' },
-  statusRow: { flexDirection: 'row', alignItems: 'center' },
-  miniDot: { width: 6, height: 6, borderRadius: 3, marginRight: 4 },
-  onlineText: { fontSize: 10, color: '#22c55e', fontWeight: '800', textTransform: 'uppercase' },
-  offlineText: { fontSize: 10, color: '#94a3b8', fontWeight: '700', textTransform: 'uppercase' },
-  deleteAction: { backgroundColor: '#ef4444', width: 80, justifyContent: 'center', alignItems: 'center', borderRadius: 12, marginLeft: 10 },
-  deleteLabel: { color: '#FFF', fontSize: 9, fontWeight: '900', marginTop: 4 },
+  msgRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8, overflow: 'visible' },
+  msgText: { fontSize: 14, lineHeight: 20, flex: 1, includeFontPadding: false },
+  footerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 6,
+    paddingTop: 4,
+    paddingBottom: 2,
+    gap: 12,
+  },
+  userName: {
+    fontSize: 12,
+    color: '#6366f1',
+    fontWeight: '700',
+    flex: 1,
+    minWidth: 0,
+    marginRight: 4,
+  },
+  statusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexShrink: 0,
+    gap: 6,
+    paddingLeft: 4,
+  },
+  miniDot: { width: 6, height: 6, borderRadius: 3 },
+  onlineText: {
+    fontSize: 10,
+    lineHeight: 13,
+    color: '#22c55e',
+    fontWeight: '800',
+    textTransform: 'uppercase',
+    includeFontPadding: false,
+  },
+  offlineText: {
+    fontSize: 10,
+    lineHeight: 13,
+    color: '#94a3b8',
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    includeFontPadding: false,
+  },
+  deleteSwipeTray: {
+    alignSelf: 'stretch',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingLeft: 6,
+    paddingRight: 4,
+    backgroundColor: '#fff5f5',
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    borderLeftColor: '#fecaca',
+  },
+  deleteSwipeTrayDark: {
+    backgroundColor: 'rgba(127, 29, 29, 0.14)',
+    borderLeftColor: 'rgba(248, 113, 113, 0.35)',
+  },
+  deleteSwipeHit: {
+    flex: 1,
+    width: '100%',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  deleteSwipeCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#ef4444',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  deleteSwipeCircleDark: {
+    backgroundColor: '#dc2626',
+  },
   deletedCard: { opacity: 0.4 },
   modalOverlay: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.5)', justifyContent: 'center', alignItems: 'center' },
   confirmBox: { backgroundColor: '#FFF', padding: 24, borderRadius: 28, width: 320, alignItems: 'center' },

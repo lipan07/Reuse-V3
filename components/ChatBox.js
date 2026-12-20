@@ -380,6 +380,29 @@ const ChatBox = ({ route }) => {
       },
       darkInputContainer: { backgroundColor: '#334155' },
       darkInput: { color: '#f1f5f9' },
+      deletedComposerWrap: {
+        paddingVertical: nv(14),
+        paddingHorizontal: n(16),
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: '#f8fafc',
+        borderTopWidth: 1,
+        borderTopColor: '#E5E7EB',
+      },
+      deletedComposerText: {
+        fontSize: nf(13),
+        lineHeight: nf(19),
+        color: '#64748b',
+        textAlign: 'center',
+        maxWidth: contentMaxWidth - n(32),
+      },
+      darkDeletedComposerWrap: {
+        backgroundColor: '#1e293b',
+        borderTopColor: '#334155',
+      },
+      darkDeletedComposerText: {
+        color: '#94a3b8',
+      },
       /** Fixed below product header — not inside FlatList; does not scroll with messages */
       chatFixedTopBannerWrap: {
         alignItems: 'center',
@@ -390,6 +413,16 @@ const ChatBox = ({ route }) => {
         borderBottomWidth: StyleSheet.hairlineWidth,
         borderBottomColor: '#E5E7EB',
         backgroundColor: '#FAFAFA',
+      },
+      /** Until BannerAd fires onAdLoaded — no reserved strip (matches Home feed native ad behavior) */
+      chatFixedTopBannerWrapCollapsed: {
+        height: 0,
+        maxHeight: 0,
+        paddingVertical: 0,
+        paddingHorizontal: 0,
+        borderBottomWidth: 0,
+        overflow: 'hidden',
+        opacity: 0,
       },
       composerBannerInner: {
         borderRadius: n(8),
@@ -435,6 +468,14 @@ const ChatBox = ({ route }) => {
   const [hasMorePages, setHasMorePages] = useState(true);
   const [isInitialLoad, setIsInitialLoad] = useState(true);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
+  /** Header banner: expand layout only after GMA successfully loads (avoid empty 50px + padding). */
+  const [chatHeaderBannerLoaded, setChatHeaderBannerLoaded] = useState(false);
+  /** You removed this thread from your inbox; history stays visible, composer hidden. */
+  const [deletedForMe, setDeletedForMe] = useState(false);
+
+  useEffect(() => {
+    setChatHeaderBannerLoaded(false);
+  }, [chatId, sellerId, buyerId]);
 
   // Get other user's ID from API response if available, else fallback
   const otherUserId = otherPerson?.id || (loggedInUserId === sellerId?.toString() ? buyerId : sellerId);
@@ -593,6 +634,7 @@ const ChatBox = ({ route }) => {
   const fetchChatMessages = async (id, page = 1, isInitialLoad = false) => {
     try {
       if (isInitialLoad) {
+        setDeletedForMe(false);
         setLoading(true);
         setIsInitialLoad(true);
       } else {
@@ -645,6 +687,12 @@ const ChatBox = ({ route }) => {
 
       setOtherPerson(data.other_person);
 
+      if (typeof data.deleted_for_me !== 'undefined') {
+        setDeletedForMe(!!data.deleted_for_me);
+      } else if (isInitialLoad) {
+        setDeletedForMe(false);
+      }
+
     } catch (error) {
       console.error("Error fetching chat messages:", error);
     } finally {
@@ -661,6 +709,7 @@ const ChatBox = ({ route }) => {
 
   const openChat = async (sellerId, buyerId, postId) => {
     try {
+      setDeletedForMe(false);
       const token = await AsyncStorage.getItem('authToken');
 
       // Prepare the request body - only include post_id if it's not empty
@@ -690,6 +739,9 @@ const ChatBox = ({ route }) => {
       setChatId(data.chat.id);
       setAllMessages(dedupeMessagesById(Array.isArray(data.messages) ? data.messages : []));
       setOtherPerson(data.other_person);
+      if (typeof data.deleted_for_me !== 'undefined') {
+        setDeletedForMe(!!data.deleted_for_me);
+      }
     } catch (error) {
       console.error("Error opening chat:", error);
     }
@@ -699,6 +751,7 @@ const ChatBox = ({ route }) => {
     console.log('handleSend', message);
     message = message.trim();
     if (!message) return;
+    if (deletedForMe) return;
 
     const tempMessage = {
       id: `temp-${Date.now()}`,
@@ -740,8 +793,16 @@ const ChatBox = ({ route }) => {
         body: JSON.stringify(payload),
       });
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
       console.log('send message response- ', data);
+      if (!response.ok) {
+        setAllMessages(prev => prev.filter(msg => msg.id !== tempMessage.id));
+        if (response.status === 403) {
+          setDeletedForMe(true);
+        }
+        return;
+      }
+
       if (!chatId && data.chat_id) {
         setChatId(data.chat_id);
       }
@@ -1177,6 +1238,7 @@ const ChatBox = ({ route }) => {
         <View
           style={[
             styles.chatFixedTopBannerWrap,
+            !chatHeaderBannerLoaded && styles.chatFixedTopBannerWrapCollapsed,
             isDarkMode && styles.darkChatFixedTopBannerWrap,
             { maxWidth: contentMaxWidth, alignSelf: 'center', width: '100%' },
           ]}
@@ -1185,6 +1247,7 @@ const ChatBox = ({ route }) => {
         >
           <View style={[styles.composerBannerInner, isDarkMode && styles.darkComposerBannerInner]}>
             <BannerAd
+              key={`chat-hdr-banner-${String(chatId ?? 'new')}-${sellerId}-${buyerId}`}
               unitId={chatBoxInlineBannerUnitId}
               size={BannerAdSize.BANNER}
               style={{
@@ -1192,7 +1255,11 @@ const ChatBox = ({ route }) => {
                 height: 50,
                 alignSelf: 'center',
               }}
-              onAdFailedToLoad={(e) => console.warn('[ChatBox] Banner failed to load:', e?.message || e)}
+              onAdLoaded={() => setChatHeaderBannerLoaded(true)}
+              onAdFailedToLoad={(e) => {
+                setChatHeaderBannerLoaded(false);
+                console.warn('[ChatBox] Banner failed to load:', e?.message || e);
+              }}
             />
           </View>
         </View>
@@ -1230,35 +1297,42 @@ const ChatBox = ({ route }) => {
           />
         )}
 
-      {/* Message input - only add bottom padding when keyboard is closed to avoid extra margin when focused */}
+      {/* Composer or read-only note when you deleted this chat from your list */}
       <View style={[
-        styles.footer,
-        !keyboardVisible && Platform.OS === 'ios' && styles.iosFooter,
-        isDarkMode && styles.darkFooter,
-          { paddingBottom: keyboardVisible ? nv(8) : (insets?.bottom ?? 0) + nv(8) }
+        deletedForMe ? styles.deletedComposerWrap : styles.footer,
+        deletedForMe && isDarkMode && styles.darkDeletedComposerWrap,
+        !deletedForMe && !keyboardVisible && Platform.OS === 'ios' && styles.iosFooter,
+        !deletedForMe && isDarkMode && styles.darkFooter,
+        { paddingBottom: deletedForMe ? (insets?.bottom ?? 0) + nv(10) : (keyboardVisible ? nv(8) : (insets?.bottom ?? 0) + nv(8)) },
       ]}>
-        <View style={[styles.inputContainer, isDarkMode && styles.darkInputContainer]}>
-          <TextInput
-            style={[styles.input, isDarkMode && styles.darkInput]}
-            value={inputText}
-            onChangeText={setInputText}
-            placeholder="Type a message..."
-            placeholderTextColor={isDarkMode ? '#64748b' : '#888'}
-            multiline
+        {deletedForMe ? (
+          <Text style={[styles.deletedComposerText, isDarkMode && styles.darkDeletedComposerText]}>
+            You deleted this chat. You can still read the history below, but you cannot send new messages. The other person may still see this conversation until it is removed for both sides.
+          </Text>
+        ) : (
+          <View style={[styles.inputContainer, isDarkMode && styles.darkInputContainer]}>
+            <TextInput
+              style={[styles.input, isDarkMode && styles.darkInput]}
+              value={inputText}
+              onChangeText={setInputText}
+              placeholder="Type a message..."
+              placeholderTextColor={isDarkMode ? '#64748b' : '#888'}
+              multiline
               maxHeight={n(100)}
-          />
-          <TouchableOpacity
-            style={[styles.sendButton, !inputText.trim() && styles.sendButtonDisabled]}
-            onPress={handleMessageText}
-            disabled={!inputText.trim()}
-          >
-            <MaterialIcons
-              name="send"
-                size={nf(20)}
-              color={inputText.trim() ? "#fff" : "#fff"}
             />
-          </TouchableOpacity>
-        </View>
+            <TouchableOpacity
+              style={[styles.sendButton, !inputText.trim() && styles.sendButtonDisabled]}
+              onPress={handleMessageText}
+              disabled={!inputText.trim()}
+            >
+              <MaterialIcons
+                name="send"
+                size={nf(20)}
+                color={inputText.trim() ? "#fff" : "#fff"}
+              />
+            </TouchableOpacity>
+          </View>
+        )}
       </View>
       </View>
     </KeyboardAvoidingView>

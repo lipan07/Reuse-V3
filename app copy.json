@@ -1,0 +1,19 @@
+{
+  "name": "nearX",
+  "displayName": "nearX",
+  "orientation": "portrait",
+  "icon": "./assets/recycle.png",
+  "react-native-google-mobile-ads": {
+    "android_app_id": "ca-app-pub-9242328705068667~5943445449"
+  },
+  "extra": {
+    "eas": {
+      "projectId": "79e8aebf-0ebf-4ad5-8b1b-b631745836cb"
+    }
+  },
+  "expo": {
+    "android": {
+      "package": "com.malaq.notify"
+    }
+  }
+}

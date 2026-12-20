@@ -77,7 +77,7 @@ function listingFiltersSignature(f) {
   });
 }
 
-/** One Native Advanced row for the home product grid */
+/** One Native Advanced row for the home product grid — no layout until an ad successfully loads. */
 const HomeFeedNativeAd = ({ styles, isDarkMode }) => {
   const [nativeAd, setNativeAd] = useState(null);
   const adRef = useRef(null);
@@ -108,11 +108,8 @@ const HomeFeedNativeAd = ({ styles, isDarkMode }) => {
   }, []);
 
   if (!nativeAd) {
-    return (
-      <View style={styles.nativeAdListRow}>
-        <ActivityIndicator size="small" color={isDarkMode ? '#60a5fa' : '#007bff'} style={{ paddingVertical: 24 }} />
-      </View>
-    );
+    /* FlatList multi-column: zero-size row avoids reserved space while loading / on failure */
+    return <View style={styles.nativeAdListRowHidden} collapsable />;
   }
 
   return (

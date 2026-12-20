@@ -118,12 +118,14 @@ const AccountPage = ({ navigation }) => {
                                             <FontAwesome5 name="pen" size={nf(10)} color="#FFF" />
                                         </TouchableOpacity>
                                     </View>
-                                    <Text style={[styles.greeting, isDarkMode && styles.darkGreeting]}>
-                                        Hello, {userName}!
-                                    </Text>
-                                    <Text style={[styles.subGreeting, isDarkMode && styles.darkSubGreeting]}>
-                                        Manage your profile and settings
-                                    </Text>
+                                    <View style={styles.headerTextBlock}>
+                                        <Text style={[styles.greeting, isDarkMode && styles.darkGreeting]}>
+                                            Hello, {userName}!
+                                        </Text>
+                                        <Text style={[styles.subGreeting, isDarkMode && styles.darkSubGreeting]}>
+                                            Manage your profile and settings
+                                        </Text>
+                                    </View>
                                 </View>
 
                                 <View style={styles.section}>

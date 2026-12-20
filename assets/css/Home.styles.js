@@ -127,6 +127,18 @@ export function getHomeStyles(width, height) {
     width: '100%',
     paddingVertical: normalizeVertical(4),
   },
+  /** Placeholder slot while native ad loads or after error — keeps grid wrap but takes no vertical space */
+  nativeAdListRowHidden: {
+    flexBasis: '100%',
+    maxWidth: '100%',
+    width: '100%',
+    height: 0,
+    maxHeight: 0,
+    overflow: 'hidden',
+    padding: 0,
+    margin: 0,
+    opacity: 0,
+  },
   nativeAdContainer: {
     width: '100%',
     borderRadius: normalize(10),
